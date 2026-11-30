@@ -33,13 +33,13 @@ async function createGiftcode(db, admin, input, createdBy) {
   return { code, amount, uses, total: amount * uses, expText: expiresAt.toLocaleDateString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' }) };
 }
 
-// Admin: /xoagiftcode CODE (vô hiệu hóa, giữ lịch sử)
-async function disableGiftcode(db, admin, code) {
+// Admin: /xoagiftcode CODE (xóa hẳn mã)
+async function deleteGiftcode(db, admin, code) {
   const c = String(code || '').trim().toUpperCase();
   const ref = db.collection('giftcodes').doc(c);
   const snap = await ref.get();
   if (!snap.exists) throw new Error(`Không tìm thấy mã ${c}.`);
-  await ref.update({ active: false, disabledAt: admin.firestore.FieldValue.serverTimestamp() });
+  await ref.delete();
   return c;
 }
 
@@ -82,4 +82,4 @@ router.post('/redeem', verifyUser, async (req, res) => {
   }
 });
 
-module.exports = { router, createGiftcode, disableGiftcode, MAX_PER_USE, MAX_TOTAL };
+module.exports = { router, createGiftcode, deleteGiftcode, MAX_PER_USE, MAX_TOTAL };

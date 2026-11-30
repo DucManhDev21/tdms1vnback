@@ -1,4 +1,4 @@
-const { createGiftcode, disableGiftcode } = require('./giftcode');
+const { createGiftcode, deleteGiftcode } = require('./giftcode');
 const axios = require('axios');
 const { syncOrders } = require('./order-sync');
 const { syncServices } = require('./services');
@@ -374,8 +374,8 @@ async function handleMessage(message,db,admin) {
   }
   if(command==='/xoagiftcode'){
     try{
-      const c=await disableGiftcode(db,admin,text.trim().split(/\s+/)[1]);
-      return telegram('sendMessage',{chat_id:chatId,text:`🗑️ Đã vô hiệu hóa giftcode ${esc(c)}`,parse_mode:'HTML'});
+      const c=await deleteGiftcode(db,admin,text.trim().split(/\s+/)[1]);
+      return telegram('sendMessage',{chat_id:chatId,text:`🗑️ Đã xóa giftcode ${esc(c)}`,parse_mode:'HTML'});
     }catch(e){ return telegram('sendMessage',{chat_id:chatId,text:`❌ ${esc(e.message)}`,parse_mode:'HTML'}); }
   }
   if(command==='/themcode'){
