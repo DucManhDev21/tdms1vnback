@@ -10,6 +10,7 @@ const CREDIT_RATE = 0.7;   // khách nhận 70% mệnh giá
 const MAX_PENDING = 3;     // tối đa 3 thẻ đang chờ cho mỗi tài khoản
 
 const verifyUser = (req, res, next) => req.app.locals.verifyToken(req, res, next);
+const { notifyAdminText, esc } = require('./adminNotify');
 
 // Chữ ký theo công thức gachthe47: md5(partner_key + code + serial)
 function signRequest(fields) {
@@ -43,6 +44,7 @@ router.post('/charge', verifyUser, async (req, res) => {
       createdAt: admin.firestore.FieldValue.serverTimestamp()
     });
 
+    await notifyAdminText(`<b>Yêu cầu nạp thẻ mới</b>\nMã đơn: <code>${esc(requestId)}</code>\nNhà mạng: ${esc(telco)}\nMệnh giá: ${value.toLocaleString('vi-VN')}đ\nKhách nhận: ${Math.round(value * CREDIT_RATE).toLocaleString('vi-VN')}đ\nTrạng thái: đang chờ`);
     const fields = {
       telco, code, serial, amount: String(value), request_id: requestId,
       partner_id: process.env.CARD_PARTNER_ID || '', command: 'charging'

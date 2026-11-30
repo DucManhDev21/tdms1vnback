@@ -5,6 +5,7 @@ const express = require('express');
 const crypto = require('crypto');
 
 const router = express.Router();
+const { notifyAdminText, esc } = require('./adminNotify');
 const CREDIT_RATE = 0.7; // khách nhận 70% mệnh giá (đối tác thu phí 30%)
 
 function md5(text) {
@@ -106,6 +107,11 @@ async function handleCallback(req, res) {
     const chk = await checkCardStatus({ telco: body.telco, code, serial, declared_value: body.declared_value || o.declaredValue, request_id: requestId });
     if (Number(chk.status) !== 1) throw new Error(`Kiểm tra thẻ: status ${chk.status} ${chk.message || ''}`);
     const credited = await creditCardOrder(db, admin, orderRef, o.expectedCredit, chk.amount);
+    if (!credited.alreadyDone) {
+      const money = n => Number(n || 0).toLocaleString('vi-VN') + 'đ';
+      await notifyAdminText(`<b>Nạp thẻ thành công</b>\nMã đơn: <code>${esc(requestId)}</code>\nNhà mạng: ${esc(o.telco)}\nMệnh giá: ${money(o.declaredValue)}\nĐã cộng: ${money(credited.credited)}\nSố dư mới: ${money(credited.newBalance)}`);
+      require('./telegramLink').notifyUser(db, o.uid, `✅ Nạp thẻ thành công: đã cộng ${money(credited.credited)} vào số dư. Số dư mới: ${money(credited.newBalance)}.`).catch(() => {});
+    }
     return res.json({ ok: true, ...credited });
   } catch (e) {
     await orderRef.update({ lastCallbackError: e.message, updatedAt: admin.firestore.FieldValue.serverTimestamp() }).catch(() => {});

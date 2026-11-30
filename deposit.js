@@ -101,7 +101,7 @@ router.post('/bank', requireUser, async (req,res) => {
   const amount=Number.parseInt(req.body?.amount,10);
   if(!Number.isSafeInteger(amount)||amount<1000||amount>100000000) return res.status(400).json({error:'Số tiền chuyển khoản không hợp lệ'});
   try {
-    const result=await createDepositAndNotify({db,admin,uid,type:'bank',amount,extra:{paymentMethod:'bank_transfer',discountPercent:0,transferContent:String(uid)}});
+    const result=await createDepositAndNotify({db,admin,uid,type:'bank',amount,extra:{paymentMethod:'bank_transfer',discountPercent:0,transferContent:process.env.BANK_TRANSFER_CONTENT||'Tgdt tdm2109'}});
     res.status(201).json({ok:true,depositId:result.id,adminNotified:result.adminNotified,faceValue:amount,creditedAmount:amount,discountPercent:0});
   } catch(error) { console.error('deposit bank:',error); res.status(500).json({error:'Không thể tạo yêu cầu nạp chuyển khoản'}); }
 });
