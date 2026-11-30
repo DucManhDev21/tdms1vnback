@@ -60,6 +60,7 @@ async function createDepositAndNotify({db,admin,uid,type,amount,extra}) {
         `ID: <code>${esc(depositRef.id)}</code>`,
         `Gmail: <code>${esc(profile.email || '—')}</code>`,
         `Username: <code>${esc(profile.username || '—')}</code>`,
+        `Lúc: <b>${require('./adminNotify').vnNow()}</b>`,
         `Mệnh giá: <b>${faceValue.toLocaleString('vi-VN')}đ</b>`,
         type === 'card' ? `Loại thẻ: <b>${esc(extra.cardType)}</b>` : 'Phương thức: <b>Chuyển khoản ngân hàng</b>',
         type === 'card' ? `Số Seri: <code>${esc(extra.serial)}</code>` : '',

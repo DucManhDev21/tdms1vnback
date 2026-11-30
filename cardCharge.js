@@ -10,7 +10,7 @@ const CREDIT_RATE = 0.7;   // khách nhận 70% mệnh giá
 const MAX_PENDING = 3;     // tối đa 3 thẻ đang chờ cho mỗi tài khoản
 
 const verifyUser = (req, res, next) => req.app.locals.verifyToken(req, res, next);
-const { notifyAdminText, esc } = require('./adminNotify');
+const { notifyAdminText, esc, vnNow } = require('./adminNotify');
 
 // Chữ ký theo công thức gachthe47: md5(partner_key + code + serial)
 function signRequest(fields) {
@@ -44,7 +44,11 @@ router.post('/charge', verifyUser, async (req, res) => {
       createdAt: admin.firestore.FieldValue.serverTimestamp()
     });
 
-    await notifyAdminText(`<b>Yêu cầu nạp thẻ mới</b>\nMã đơn: <code>${esc(requestId)}</code>\nNhà mạng: ${esc(telco)}\nMệnh giá: ${value.toLocaleString('vi-VN')}đ\nKhách nhận: ${Math.round(value * CREDIT_RATE).toLocaleString('vi-VN')}đ\nTrạng thái: đang chờ`);
+    const prof = await db.collection('users').doc(uid).get();
+    const username = prof.data()?.username || uid;
+    const timeStr = vnNow();
+    await notifyAdminText(`<b>Đơn nạp thẻ mới</b>\nMã đơn: <code>${esc(requestId)}</code>\nUsername: <code>${esc(username)}</code>\nNhà mạng: ${esc(telco)}\nMệnh giá: ${value.toLocaleString('vi-VN')}đ\nKhách nhận: ${Math.round(value * CREDIT_RATE).toLocaleString('vi-VN')}đ\nLúc: ${timeStr}\nTrạng thái: đang xử lý`);
+    require('./telegramLink').notifyUser(db, uid, `📨 Đã nhận yêu cầu nạp thẻ ${telco} ${value.toLocaleString('vi-VN')}đ.\nMã đơn: ${requestId}\nLúc: ${timeStr}\nHệ thống đang xử lý, bạn sẽ được thông báo khi thành công.`).catch(() => {});
     const fields = {
       telco, code, serial, amount: String(value), request_id: requestId,
       partner_id: process.env.CARD_PARTNER_ID || '', command: 'charging'
@@ -53,8 +57,17 @@ router.post('/charge', verifyUser, async (req, res) => {
 
     const form = new FormData();
     for (const [k, v] of Object.entries(fields)) form.append(k, v);
-    const r = await fetch(process.env.CARD_API_URL, { method: 'POST', body: form, signal: AbortSignal.timeout(20000) });
-    const data = await r.json().catch(() => ({}));
+    let data;
+    try {
+      const r = await fetch(process.env.CARD_API_URL, { method: 'POST', body: form, signal: AbortSignal.timeout(20000) });
+      data = await r.json().catch(() => ({}));
+    } catch (err) {
+      const failTime = vnNow();
+      await orderRef.update({ status: 'send_failed', providerMessage: err.message, updatedAt: admin.firestore.FieldValue.serverTimestamp() }).catch(() => {});
+      await notifyAdminText(`<b>Đơn nạp thẻ gửi lỗi</b>\nMã đơn: <code>${esc(requestId)}</code>\nUsername: <code>${esc(username)}</code>\nLỗi: ${esc(err.message)}\nLúc: ${failTime}`);
+      require('./telegramLink').notifyUser(db, uid, `⚠️ Yêu cầu nạp thẻ mã ${requestId} chưa gửi được lên hệ thống. Vui lòng thử lại sau.\nLúc: ${failTime}`).catch(() => {});
+      return res.status(502).json({ error: 'Không kết nối được hệ thống thẻ, thử lại sau', requestId });
+    }
     await orderRef.update({ transId: data.trans_id ?? null, providerStatus: data.status ?? null, providerMessage: data.message ?? null, updatedAt: admin.firestore.FieldValue.serverTimestamp() });
     return res.json({ requestId, status: 'pending', message: 'Đang xử lý thẻ, vui lòng chờ' });
   } catch (e) {

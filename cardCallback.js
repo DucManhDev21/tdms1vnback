@@ -5,7 +5,7 @@ const express = require('express');
 const crypto = require('crypto');
 
 const router = express.Router();
-const { notifyAdminText, esc } = require('./adminNotify');
+const { notifyAdminText, esc, vnNow } = require('./adminNotify');
 const CREDIT_RATE = 0.7; // khách nhận 70% mệnh giá (đối tác thu phí 30%)
 
 function md5(text) {
@@ -99,6 +99,7 @@ async function handleCallback(req, res) {
   if (cbStatus !== 1) {
     // 2: sai mệnh giá, 3: thẻ lỗi, 4: bảo trì, 100: thất bại -> admin xem
     await orderRef.update({ status: 'needs_review', reviewReason: `Callback status ${cbStatus}: ${body.message || ''}`, updatedAt: admin.firestore.FieldValue.serverTimestamp() });
+    await notifyAdminText(`<b>Đơn nạp thẻ cần kiểm tra</b>\nMã đơn: <code>${esc(requestId)}</code>\nKết quả: ${esc(cbStatus)} ${esc(body.message || '')}\nLúc: ${vnNow()}`);
     return res.status(202).json({ ok: false, needsReview: true });
   }
 
@@ -109,8 +110,8 @@ async function handleCallback(req, res) {
     const credited = await creditCardOrder(db, admin, orderRef, o.expectedCredit, chk.amount);
     if (!credited.alreadyDone) {
       const money = n => Number(n || 0).toLocaleString('vi-VN') + 'đ';
-      await notifyAdminText(`<b>Nạp thẻ thành công</b>\nMã đơn: <code>${esc(requestId)}</code>\nNhà mạng: ${esc(o.telco)}\nMệnh giá: ${money(o.declaredValue)}\nĐã cộng: ${money(credited.credited)}\nSố dư mới: ${money(credited.newBalance)}`);
-      require('./telegramLink').notifyUser(db, o.uid, `✅ Nạp thẻ thành công: đã cộng ${money(credited.credited)} vào số dư. Số dư mới: ${money(credited.newBalance)}.`).catch(() => {});
+      await notifyAdminText(`<b>Nạp thẻ thành công</b>\nMã đơn: <code>${esc(requestId)}</code>\nNhà mạng: ${esc(o.telco)}\nMệnh giá: ${money(o.declaredValue)}\nĐã cộng: ${money(credited.credited)}\nSố dư mới: ${money(credited.newBalance)}\nLúc: ${vnNow()}`);
+      require('./telegramLink').notifyUser(db, o.uid, `✅ Nạp thẻ thành công.\nMã đơn: ${requestId}\nĐã cộng: ${money(credited.credited)}\nSố dư mới: ${money(credited.newBalance)}\nLúc: ${vnNow()}`).catch(() => {});
     }
     return res.json({ ok: true, ...credited });
   } catch (e) {

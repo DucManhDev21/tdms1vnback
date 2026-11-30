@@ -18,4 +18,8 @@ async function notifyAdminText(text) {
 
 const esc = s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
-module.exports = { notifyAdminText, esc };
+function vnNow() {
+  return new Date().toLocaleString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh', hour12: false });
+}
+
+module.exports = { notifyAdminText, esc, vnNow };
