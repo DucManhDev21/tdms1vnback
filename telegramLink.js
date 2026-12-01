@@ -208,8 +208,10 @@ async function notifyOrderStatus(db, uid, orderId, serviceName, status, refund) 
   if (text) await notifyUser(db, uid, text);
 }
 
-async function notifyDepositApproved(db, uid, amount) {
-  await notifyUser(db, uid, `✅ Nạp tiền thành công: +${vnd(amount)}. Dùng /sodu để xem số dư.`);
+async function notifyDepositApproved(db, uid, amount, depositId) {
+  const { vnNow } = require('./adminNotify');
+  const idLine = depositId ? `\nMã đơn: ${depositId}` : '';
+  await notifyUser(db, uid, `✅ Nạp tiền thành công: +${vnd(amount)}.${idLine}\nLúc: ${vnNow()}\nDùng /sodu để xem số dư.`);
 }
 
 
