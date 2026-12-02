@@ -1,3 +1,4 @@
+const maintenance = require('./maintenance');
 const { createGiftcode, deleteGiftcode } = require('./giftcode');
 const axios = require('axios');
 const { syncOrders } = require('./order-sync');
@@ -315,7 +316,7 @@ async function deletePopup(db,id) {
 }
 
 async function sendHelp(chatId) {
-  return telegram('sendMessage',{chat_id:chatId,text:'<b>TDMS1VN V10 ADMIN BOT</b>\n\n/approve ID_ĐƠN [Số_tiền]\n/reject ID_ĐƠN [Lý_do]\n/pay username số_tiền\n/take username số_tiền\n/themcode CODE % lượt_dùng số_ngày\n/xoacode CODE\n/giftcode CODE số_tiền số_lượt số_ngày\n/xoagiftcode CODE\n/themtieude ID nội_dung\n/xoatieude ID\n/thaylinktele URL\n/thaylinkdis URL\n/syncorders\n/syncservices\n/stats\n/addpopup ID | Tiêu đề | Nội dung\n/deletepopup ID\n/addadmin email@gmail.com\n/deleteadmin email@gmail.com\n/listadmin\n/help\n\nVí dụ:\n/approve abc123xyz\n/reject abc123xyz Thẻ sai seri\n/pay hung123 50000',parse_mode:'HTML'});
+  return telegram('sendMessage',{chat_id:chatId,text:'<b>TDMS1VN V10 ADMIN BOT</b>\n\n/approve ID_ĐƠN [Số_tiền]\n/reject ID_ĐƠN [Lý_do]\n/pay username số_tiền\n/take username số_tiền\n/themcode CODE % lượt_dùng số_ngày\n/xoacode CODE\n/chuaduyet\n/baotri KEY [lý do]\n/tatbaotri KEY\n/baotrilist\n/giftcode CODE số_tiền số_lượt số_ngày\n/xoagiftcode CODE\n/themtieude ID nội_dung\n/xoatieude ID\n/thaylinktele URL\n/thaylinkdis URL\n/syncorders\n/syncservices\n/stats\n/addpopup ID | Tiêu đề | Nội dung\n/deletepopup ID\n/addadmin email@gmail.com\n/deleteadmin email@gmail.com\n/listadmin\n/help\n\nVí dụ:\n/approve abc123xyz\n/reject abc123xyz Thẻ sai seri\n/pay hung123 50000',parse_mode:'HTML'});
 }
 
 async function handleMessage(message,db,admin) {
@@ -376,6 +377,37 @@ async function handleMessage(message,db,admin) {
     try{
       const c=await deleteGiftcode(db,admin,text.trim().split(/\s+/)[1]);
       return telegram('sendMessage',{chat_id:chatId,text:`🗑️ Đã xóa giftcode ${esc(c)}`,parse_mode:'HTML'});
+    }catch(e){ return telegram('sendMessage',{chat_id:chatId,text:`❌ ${esc(e.message)}`,parse_mode:'HTML'}); }
+  }
+  if(command==='/chuaduyet'){
+    try{
+      const snap=await db.collection('deposits').where('status','==','Chờ duyệt').limit(20).get();
+      if(snap.empty) return telegram('sendMessage',{chat_id:chatId,text:'✅ Không có đơn nạp nào đang chờ duyệt.',parse_mode:'HTML'});
+      const fmtT=t=>t?.toDate ? t.toDate().toLocaleString('vi-VN',{timeZone:'Asia/Ho_Chi_Minh',hour12:false}) : '—';
+      const rows=snap.docs.map(x=>{const v=x.data();const amt=Number(v.faceValue||v.amount||0).toLocaleString('vi-VN');return `• <code>${esc(x.id)}</code> · ${esc(v.username||'—')} · ${amt}đ · ${v.type==='card'?'thẻ':'chuyển khoản'} · ${esc(fmtT(v.createdAt))}`;});
+      return telegram('sendMessage',{chat_id:chatId,text:`<b>Đơn nạp chờ duyệt (${rows.length})</b>\n${rows.join('\n')}\n\nDuyệt: /approve ID [số_tiền]`,parse_mode:'HTML'});
+    }catch(e){ return telegram('sendMessage',{chat_id:chatId,text:`❌ ${esc(e.message)}`,parse_mode:'HTML'}); }
+  }
+  if(command==='/baotri' || command==='/tatbaotri'){
+    try{
+      const parts=text.trim().split(/\s+/);
+      const key=(parts[1]||'').toLowerCase();
+      if(!maintenance.isKnownKey(key)) return telegram('sendMessage',{chat_id:chatId,text:`❌ Mục không hợp lệ.\nCác mục: ${Object.keys(maintenance.KEYS).join(', ')}`,parse_mode:'HTML'});
+      if(command==='/baotri'){
+        const reason=text.trim().split(/\s+/).slice(2).join(' ');
+        const v=await maintenance.setMaintenance(db,key,true,reason,String(message?.from?.username||message?.from?.id||''));
+        return telegram('sendMessage',{chat_id:chatId,text:`🛠️ Đã bật bảo trì: <b>${esc(maintenance.KEYS[key])}</b>\nLý do: ${esc(v.reason||'(không ghi)')}\nLúc: ${esc(v.since)}\nTắt: /tatbaotri ${esc(key)}`,parse_mode:'HTML'});
+      }
+      await maintenance.setMaintenance(db,key,false,'',String(message?.from?.username||message?.from?.id||''));
+      return telegram('sendMessage',{chat_id:chatId,text:`✅ Đã tắt bảo trì: <b>${esc(maintenance.KEYS[key])}</b>`,parse_mode:'HTML'});
+    }catch(e){ return telegram('sendMessage',{chat_id:chatId,text:`❌ ${esc(e.message)}`,parse_mode:'HTML'}); }
+  }
+  if(command==='/baotrilist'){
+    try{
+      const m=await maintenance.getMaintenance(db);
+      const on=Object.keys(maintenance.KEYS).filter(k=>m[k]?.on);
+      const lines=on.map(k=>`• ${esc(maintenance.KEYS[k])} (<code>${esc(k)}</code>): ${esc(m[k].reason||'—')} · ${esc(m[k].since||'')}`);
+      return telegram('sendMessage',{chat_id:chatId,text:on.length?`<b>Đang bảo trì (${on.length})</b>\n${lines.join('\n')}`:'✅ Không mục nào đang bảo trì.',parse_mode:'HTML'});
     }catch(e){ return telegram('sendMessage',{chat_id:chatId,text:`❌ ${esc(e.message)}`,parse_mode:'HTML'}); }
   }
   if(command==='/themcode'){

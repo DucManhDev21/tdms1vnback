@@ -1,3 +1,4 @@
+const { pageOf, paginate } = require('./paginate');
 const express = require('express');
 const { providerAddOrder } = require('./provider');
 const crypto = require('crypto');
@@ -210,13 +211,14 @@ router.get('/', requireUser, async (req, res) => {
   const db = req.app.locals.db;
   const uid = req.user.uid;
   try {
-    const snap = await db.collection('orders').where('uid', '==', uid).limit(100).get();
+    const snap = await db.collection('orders').where('uid', '==', uid).limit(500).get();
     const orders = snap.docs.map(doc => ({ id: doc.id, ...doc.data() })).sort((a, b) => {
       const ta = a.createdAt?.toMillis ? a.createdAt.toMillis() : new Date(a.createdAt || 0).getTime();
       const tb = b.createdAt?.toMillis ? b.createdAt.toMillis() : new Date(b.createdAt || 0).getTime();
       return tb - ta;
     });
-    res.json({ orders });
+    const pg = paginate(orders, pageOf(req.query));
+    res.json({ orders: pg.items, page: pg.page, totalPages: pg.totalPages, total: pg.total });
   } catch (error) {
     console.error('orders list:', error);
     res.status(500).json({ error: 'Không thể lấy đơn hàng' });

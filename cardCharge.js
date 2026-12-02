@@ -7,7 +7,8 @@ const router = express.Router();
 const TELCOS = new Set(['VIETTEL', 'MOBIFONE', 'VINAPHONE', 'ZING', 'GARENA', 'VCOIN', 'SCOIN']);
 const VALUES = new Set([10000, 20000, 30000, 50000, 100000, 200000, 300000, 500000, 1000000]);
 const CREDIT_RATE = 0.7;   // khách nhận 70% mệnh giá
-const MAX_PENDING = 3;     // tối đa 3 thẻ đang chờ cho mỗi tài khoản
+const MAX_PENDING = 3;
+const MAX_PER_HOUR = 10;   // tối đa 10 lần gửi thẻ mỗi giờ mỗi tài khoản     // tối đa 3 thẻ đang chờ cho mỗi tài khoản
 
 const verifyUser = (req, res, next) => req.app.locals.verifyToken(req, res, next);
 const { notifyAdminText, esc, vnNow } = require('./adminNotify');
@@ -32,6 +33,10 @@ router.post('/charge', verifyUser, async (req, res) => {
     if (!/^\d{8,20}$/.test(serial)) return res.status(400).json({ error: 'Số seri không hợp lệ' });
     if (!/^\d{8,20}$/.test(code)) return res.status(400).json({ error: 'Mã thẻ không hợp lệ' });
 
+    const recent = await db.collection('card_orders').where('uid', '==', uid).limit(200).get();
+    const hourAgo = Date.now() - 3600 * 1000;
+    const countHour = recent.docs.filter(d => (d.data().createdAt?.toMillis?.() || 0) >= hourAgo).length;
+    if (countHour >= MAX_PER_HOUR) return res.status(429).json({ error: 'Bạn gửi thẻ quá nhiều lần trong 1 giờ, thử lại sau' });
     const pending = await db.collection('card_orders').where('uid', '==', uid).where('status', '==', 'pending').limit(MAX_PENDING + 1).get();
     if (pending.size >= MAX_PENDING) return res.status(429).json({ error: 'Bạn đang có quá nhiều thẻ chờ xử lý' });
 

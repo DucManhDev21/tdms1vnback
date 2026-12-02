@@ -1,3 +1,4 @@
+const { pageOf, paginate } = require('./paginate');
 const express = require('express');
 const axios = require('axios');
 const router = express.Router();
@@ -102,6 +103,9 @@ router.post('/bank', requireUser, async (req,res) => {
   const amount=Number.parseInt(req.body?.amount,10);
   if(!Number.isSafeInteger(amount)||amount<1000||amount>100000000) return res.status(400).json({error:'Số tiền chuyển khoản không hợp lệ'});
   try {
+    const dupSnap=await db.collection('deposits').where('type','==','bank').where('faceValue','==',amount).limit(10).get();
+    const dups=dupSnap.docs.filter(x=>x.data().uid!==uid && x.data().status==='Chờ duyệt');
+    if(dups.length) require('./adminNotify').notifyAdminText(`⚠️ <b>Trùng số tiền chuyển khoản</b>\nSố tiền: ${amount.toLocaleString('vi-VN')}đ\nĐơn đang chờ cùng số tiền: ${dups.map(x=>x.id).join(', ')}\nLúc: ${require('./adminNotify').vnNow()}`).catch(()=>{});
     const result=await createDepositAndNotify({db,admin,uid,type:'bank',amount,extra:{paymentMethod:'bank_transfer',discountPercent:0,transferContent:process.env.BANK_TRANSFER_CONTENT||'Tgdt tdm2109'}});
     res.status(201).json({ok:true,depositId:result.id,adminNotified:result.adminNotified,faceValue:amount,creditedAmount:amount,discountPercent:0});
   } catch(error) { console.error('deposit bank:',error); res.status(500).json({error:'Không thể tạo yêu cầu nạp chuyển khoản'}); }
@@ -109,9 +113,10 @@ router.post('/bank', requireUser, async (req,res) => {
 
 router.get('/', requireUser, async (req,res) => {
   try {
-    const snap=await req.app.locals.db.collection('deposits').where('uid','==',req.user.uid).limit(100).get();
+    const snap=await req.app.locals.db.collection('deposits').where('uid','==',req.user.uid).limit(500).get();
     const deposits=snap.docs.map(d=>{const x={...d.data()}; delete x.code; return {id:d.id,...x};}).sort((a,b)=>(b.createdAt?.toMillis?.()||0)-(a.createdAt?.toMillis?.()||0));
-    res.json({deposits});
+    const pg=paginate(deposits,pageOf(req.query));
+    res.json({deposits:pg.items,page:pg.page,totalPages:pg.totalPages,total:pg.total});
   } catch(error) { console.error('deposit list:',error); res.status(500).json({error:'Không thể lấy lịch sử nạp tiền'}); }
 });
 

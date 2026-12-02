@@ -1,3 +1,4 @@
+const { pageOf, paginate } = require('./paginate');
 require('dotenv').config();
 
 const express = require('express');
@@ -595,8 +596,38 @@ app.get('/api/public/stats', async (req, res) => {
   }
 });
 
-app.get('/api/config/public', (req, res) => {
+// Bảo trì: chặn API của mục đang bảo trì; admin vẫn dùng được
+const maintenance = require('./maintenance');
+app.use('/api', async (req, res, next) => {
+  if (req.path === '/health' || req.path === '/config/public' || req.path.startsWith('/admin')) return next();
+  try {
+    const db = req.app.locals.db;
+    const m = await maintenance.getMaintenance(db);
+    const keys = maintenance.apiBlockKeys(req.path).filter(k => m[k]?.on);
+    if (m.caweb?.on) keys.unshift('caweb');
+    if (!keys.length) return next();
+    const header = req.get('Authorization') || '';
+    if (header.startsWith('Bearer ')) {
+      try {
+        const decoded = await req.app.locals.admin.auth().verifyIdToken(header.slice(7));
+        if (await isAdmin(db, String(decoded.email || '').toLowerCase())) return next();
+      } catch (e) { /* token lỗi: coi như khách */ }
+    }
+    const key = keys[0];
+    const info = m[key] || {};
+    return res.status(503).json({
+      error: `${maintenance.KEYS[key] || 'Mục này'} đang bảo trì`,
+      maintenance: true, key, reason: info.reason || '', since: info.since || ''
+    });
+  } catch (e) {
+    return next();
+  }
+});
+
+app.get('/api/config/public', async (req, res) => {
+  const maintenanceState = await maintenance.getMaintenance(req.app.locals.db).catch(() => ({}));
   res.json({
+    maintenance: maintenanceState,
     telegram: process.env.ADMIN_TELEGRAM_HANDLE || '',
     email: process.env.ADMIN_EMAIL || '',
     bank: {
@@ -715,13 +746,14 @@ app.get('/api/account/profile', verifyToken, async (req, res) => {
 
 app.get('/api/balance-logs', verifyToken, async (req, res) => {
   try {
-    const snap = await db.collection('balance_logs').where('uid', '==', req.user.uid).limit(100).get();
+    const snap = await db.collection('balance_logs').where('uid', '==', req.user.uid).limit(500).get();
     const logs = snap.docs.map(d => ({ id: d.id, ...d.data() })).sort((a, b) => {
       const ta = a.createdAt?.toMillis ? a.createdAt.toMillis() : new Date(a.createdAt || 0).getTime();
       const tb = b.createdAt?.toMillis ? b.createdAt.toMillis() : new Date(b.createdAt || 0).getTime();
       return tb - ta;
     });
-    res.json({ logs });
+    const pg = paginate(logs, pageOf(req.query));
+    res.json({ logs: pg.items, page: pg.page, totalPages: pg.totalPages, total: pg.total });
   } catch (error) {
     console.error('balance logs:', error);
     res.status(500).json({ error: 'Không thể lấy biến động số dư' });
