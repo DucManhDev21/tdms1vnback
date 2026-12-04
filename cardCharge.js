@@ -6,7 +6,7 @@ const crypto = require('crypto');
 const router = express.Router();
 const TELCOS = new Set(['VIETTEL', 'MOBIFONE', 'VINAPHONE', 'ZING', 'GARENA', 'VCOIN', 'SCOIN']);
 const VALUES = new Set([10000, 20000, 30000, 50000, 100000, 200000, 300000, 500000, 1000000]);
-const CREDIT_RATE = 0.7;   // khách nhận 70% mệnh giá
+const CREDIT_RATE = 0.75;  // khách nhận 75% mệnh giá (giảm 25%)
 const MAX_PENDING = 3;
 const MAX_PER_HOUR = 10;   // tối đa 10 lần gửi thẻ mỗi giờ mỗi tài khoản     // tối đa 3 thẻ đang chờ cho mỗi tài khoản
 
