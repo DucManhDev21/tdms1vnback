@@ -80,12 +80,24 @@ async function getLinkStatus(db, uid) {
 }
 
 async function unlinkAccount(db, admin, uid) {
+  const del = admin.firestore.FieldValue.delete();
+  const userSnap = await db.collection('users').doc(uid).get();
+  const u = userSnap.data() || {};
+  // Xóa liên kết của chính tài khoản
   await db.collection('users').doc(uid).set({
-    telegramChatId: admin.firestore.FieldValue.delete(),
-    telegramLinkedAt: admin.firestore.FieldValue.delete(),
-    discordUserId: admin.firestore.FieldValue.delete(),
-    discordLinkedAt: admin.firestore.FieldValue.delete()
+    telegramChatId: del, telegramLinkedAt: del,
+    discordUserId: del, discordLinkedAt: del,
+    tgKeyHash: del
   }, { merge: true });
+  // Xóa mọi bản ghi khác còn trỏ tới cùng chat Telegram hoặc Discord
+  if (u.telegramChatId) {
+    const dup = await db.collection('users').where('telegramChatId', '==', String(u.telegramChatId)).get();
+    for (const d of dup.docs) if (d.id !== uid) await d.ref.set({ telegramChatId: del, telegramLinkedAt: del }, { merge: true });
+  }
+  if (u.discordUserId) {
+    const dup = await db.collection('users').where('discordUserId', '==', String(u.discordUserId)).get();
+    for (const d of dup.docs) if (d.id !== uid) await d.ref.set({ discordUserId: del, discordLinkedAt: del }, { merge: true });
+  }
 }
 
 async function findUid(db, chatId) {
@@ -186,7 +198,7 @@ async function handleCustomerCommand(message, db, admin) {
   }
   if (cmd === '/huyxacthuc') {
     await unlinkAccount(db, admin, uid);
-    await sendToChat(chatId, 'Đã gỡ liên kết. Dùng /xacthuc với mã của bạn để liên kết lại.');
+    await sendToChat(chatId, 'Đã gỡ hoàn toàn liên kết (Telegram và Discord). Dùng mã liên kết mới để liên kết lại.');
     return true;
   }
   return false;
@@ -208,10 +220,8 @@ async function notifyOrderStatus(db, uid, orderId, serviceName, status, refund) 
   if (text) await notifyUser(db, uid, text);
 }
 
-async function notifyDepositApproved(db, uid, amount, depositId) {
-  const { vnNow } = require('./adminNotify');
-  const idLine = depositId ? `\nMã đơn: ${depositId}` : '';
-  await notifyUser(db, uid, `✅ Nạp tiền thành công: +${vnd(amount)}.${idLine}\nLúc: ${vnNow()}\nDùng /sodu để xem số dư.`);
+async function notifyDepositApproved(db, uid, amount) {
+  await notifyUser(db, uid, `✅ Nạp tiền thành công: +${vnd(amount)}. Dùng /sodu để xem số dư.`);
 }
 
 
