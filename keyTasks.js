@@ -85,7 +85,7 @@ router.get('/key/verify', async (req, res) => {
 });
 
 // 3. Người dùng dán key trên TDMS1VN để nhận voucher 10%
-router.post('/keys/redeem', verifyUser, async (req, res) => {
+async function redeemKeyHandler(req, res) {
   try {
     const db = req.app.locals.db, admin = req.app.locals.admin, uid = req.user.uid;
     const key = String(req.body?.key || '').trim().toUpperCase();
@@ -110,6 +110,44 @@ router.post('/keys/redeem', verifyUser, async (req, res) => {
   } catch (e) {
     fail(res, 400, e.message || 'Không đổi được key');
   }
-});
+}
+router.post('/keys/redeem', verifyUser, redeemKeyHandler);
 
 module.exports = router;
+
+// Danh sách nhiệm vụ của người dùng (trang Nhiệm vụ)
+router.get('/tasks', verifyUser, async (req, res) => {
+  try {
+    const db = req.app.locals.db, uid = req.user.uid;
+    const snap = await db.collection('key_tasks').where('uid', '==', uid).limit(50).get();
+    const now = Date.now();
+    const items = snap.docs.map(d => {
+      const t = d.data();
+      let status = 'pending';
+      if (t.key && !t.usedAt) status = 'issued';
+      else if (t.usedAt) status = 'done';
+      else if (toMs(t.expiresAt) <= now) status = 'expired';
+      return { id: d.id, status, key: t.key || null, createdAt: toMs(t.createdAt), expiresAt: toMs(t.expiresAt) };
+    }).sort((x, y) => y.createdAt - x.createdAt);
+    res.json({ items });
+  } catch (e) {
+    console.error('tasks list:', e);
+    res.status(500).json({ error: 'Không lấy được danh sách nhiệm vụ' });
+  }
+});
+
+// Đổi key của một nhiệm vụ lấy voucher (frontend gọi /tasks/:id/redeem)
+router.post('/tasks/:id/redeem', verifyUser, async (req, res) => {
+  try {
+    const db = req.app.locals.db, uid = req.user.uid;
+    const t = await db.collection('key_tasks').doc(String(req.params.id)).get();
+    if (!t.exists || t.data().uid !== uid) return fail(res, 404, 'Không tìm thấy nhiệm vụ');
+    const key = String(req.body?.key || t.data().key || '').trim().toUpperCase();
+    if (!key) return fail(res, 400, 'Nhiệm vụ chưa có key');
+    req.body = { key };
+    return redeemKeyHandler(req, res);
+  } catch (e) {
+    console.error('task redeem:', e);
+    return fail(res, 500, 'Không đổi được key');
+  }
+});

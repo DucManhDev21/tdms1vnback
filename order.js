@@ -8,6 +8,8 @@ const { calculateTotal, roundMoney } = require('./pricing');
 const { assertUsable, voucherError, normalizeCode, CODE_RE } = require('./vouchers');
 
 function requireUser(req, res, next) {
+  // Bot Telegram đã xác thực khách qua botApi.js: dùng uid đã gán sẵn
+  if (req.botUid) { req.user = { uid: req.botUid, email: '' }; return next(); }
   return req.app.locals.verifyToken(req, res, next);
 }
 

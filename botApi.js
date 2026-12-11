@@ -1,7 +1,10 @@
-// botApi.js - Backend nhận yêu cầu đặt đơn từ bot Telegram (route: POST /api/bot/orders).
-// Bảo vệ bằng header x-bot-secret (biến BOT_API_SECRET trên Railway). Giá tính ở server, không tin giá từ bot.
+// botApi.js - Bot Telegram gọi POST /api/bot/orders.
+// Xác thực bằng header x-bot-secret (BOT_API_SECRET), tìm khách theo Telegram ID,
+// rồi chuyển yêu cầu sang đúng luồng đặt đơn của web (order.js): kiểm tra giá, trừ tiền,
+// gửi nhà cung cấp, hoàn tiền nếu lỗi.
 const express = require('express');
 const crypto = require('crypto');
+const orderRouter = require('./order');
 
 const router = express.Router();
 const SECRET = () => String(process.env.BOT_API_SECRET || '').trim();
@@ -11,51 +14,32 @@ function safeEqual(a, b) {
   return x.length === y.length && crypto.timingSafeEqual(x, y);
 }
 
-router.post('/bot/orders', express.json(), async (req, res) => {
-  const db = req.app.locals.db, adm = req.app.locals.admin;
+router.post('/bot/orders', express.json(), async (req, res, next) => {
+  const db = req.app.locals.db;
   if (!SECRET() || !safeEqual(req.get('x-bot-secret'), SECRET())) return res.status(403).json({ error: 'Forbidden' });
   try {
     const telegramId = String(req.body?.telegramId || '');
-    const serviceId = String(req.body?.serviceId || '').trim();
-    const link = String(req.body?.link || '').trim();
-    const quantity = Number(req.body?.quantity);
     if (!/^\d+$/.test(telegramId)) return res.status(400).json({ error: 'Thiếu telegramId' });
-    if (!/^https?:\/\//.test(link)) return res.status(400).json({ error: 'Link không hợp lệ' });
-    if (!Number.isInteger(quantity) || quantity <= 0) return res.status(400).json({ error: 'Số lượng không hợp lệ' });
+    const snap = await db.collection('users').where('telegramChatId', '==', telegramId).limit(1).get();
+    if (snap.empty) return res.status(400).json({ error: 'Tài khoản chưa liên kết' });
+    const uid = snap.docs[0].id;
+    if (snap.docs[0].data().isBanned) return res.status(403).json({ error: 'Tài khoản đang bị khóa' });
 
-    const userSnap = await db.collection('users').where('telegramChatId', '==', telegramId).limit(1).get();
-    if (userSnap.empty) return res.status(400).json({ error: 'Tài khoản chưa liên kết' });
-    const userRef = userSnap.docs[0].ref;
-    const svc = await db.collection('services').doc(serviceId).get();
-    if (!svc.exists || svc.data().active === false) return res.status(400).json({ error: 'Dịch vụ không tồn tại hoặc đang tạm ngừng' });
-    const s = svc.data();
-    if (quantity < Number(s.min || 1) || quantity > Number(s.max || 1000000)) {
-      return res.status(400).json({ error: `Số lượng phải từ ${s.min} đến ${s.max}` });
-    }
-    const total = Math.round(Number(s.pricePer1000 || 0) * quantity / 1000);
-    if (total <= 0) return res.status(400).json({ error: 'Dịch vụ chưa có giá' });
-
-    const orderRef = db.collection('orders').doc();
-    const out = await db.runTransaction(async tx => {
-      const u = (await tx.get(userRef)).data() || {};
-      if (u.isBanned) throw new Error('Tài khoản bị khóa');
-      const balance = Number(u.balance || 0);
-      if (balance < total) throw new Error(`Số dư không đủ (hiện ${balance}, cần ${total})`);
-      const next = balance - total;
-      tx.update(userRef, { balance: next, updatedAt: adm.firestore.FieldValue.serverTimestamp() });
-      tx.set(orderRef, {
-        uid: userRef.id, serviceId, serviceName: s.name || serviceId, link, quantity, totalPrice: total,
-        status: 'Chờ xử lý', source: 'telegram-bot', createdAt: adm.firestore.FieldValue.serverTimestamp(),
-      });
-      tx.set(db.collection('balance_logs').doc(), {
-        uid: userRef.id, amount: -total, type: 'debit', reason: `Đơn ${orderRef.id} (bot)`,
-        oldBalance: balance, newBalance: next, adminAction: 'bot_order', createdAt: adm.firestore.FieldValue.serverTimestamp(),
-      });
-      return { balance: next };
-    });
-    return res.json({ ok: true, orderId: orderRef.id, totalPrice: total, balance: out.balance });
+    // Đặt đơn từ bot dùng chung luồng với web
+    req.botUid = uid;
+    req.body = {
+      serviceId: req.body.serviceId,
+      link: req.body.link,
+      quantity: req.body.quantity,
+      voucherCode: '',
+    };
+    if (!req.get('Idempotency-Key')) req.headers['idempotency-key'] = `bot-${crypto.randomUUID()}`;
+    req.url = '/';
+    req.method = 'POST';
+    return orderRouter.handle(req, res, next);
   } catch (e) {
-    return res.status(400).json({ error: e.message || 'Không tạo được đơn' });
+    console.error('bot order:', e);
+    return res.status(500).json({ error: 'Không tạo được đơn' });
   }
 });
 
