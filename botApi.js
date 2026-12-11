@@ -1,7 +1,6 @@
-// botApi.js - Bot Telegram gọi POST /api/bot/orders.
-// Xác thực bằng header x-bot-secret (BOT_API_SECRET), tìm khách theo Telegram ID,
-// rồi chuyển yêu cầu sang đúng luồng đặt đơn của web (order.js): kiểm tra giá, trừ tiền,
-// gửi nhà cung cấp, hoàn tiền nếu lỗi.
+// botApi.js - Bot Telegram gọi /api/bot/orders.
+// Không cần liên kết web: khách được định danh bằng Telegram ID (tài khoản tg_<id>).
+// Nếu sau này khách liên kết web, số dư và đơn được chuyển sang tài khoản web (xử lý trong bot).
 const express = require('express');
 const crypto = require('crypto');
 const orderRouter = require('./order');
@@ -14,18 +13,37 @@ function safeEqual(a, b) {
   return x.length === y.length && crypto.timingSafeEqual(x, y);
 }
 
+// Chẩn đoán: GET trả 405 (route tồn tại, chỉ nhận POST)
+router.get('/bot/orders', (req, res) => res.status(405).json({ error: 'Use POST /api/bot/orders' }));
+
+// Lấy hoặc tạo tài khoản theo Telegram ID
+async function resolveBotUid(db, admin, telegramId, username) {
+  const linked = await db.collection('users').where('telegramChatId', '==', telegramId).limit(1).get();
+  if (!linked.empty) return linked.docs[0].id;
+  const uid = `tg_${telegramId}`;
+  const ref = db.collection('users').doc(uid);
+  await db.runTransaction(async tx => {
+    const s = await tx.get(ref);
+    if (!s.exists) {
+      tx.set(ref, { uid, balance: 0, telegramChatId: telegramId, username: username || '', telegramOnly: true,
+        createdAt: admin.firestore.FieldValue.serverTimestamp() });
+    } else if (!(s.data() || {}).telegramChatId) {
+      tx.update(ref, { telegramChatId: telegramId });
+    }
+  });
+  return uid;
+}
+
 router.post('/bot/orders', express.json(), async (req, res, next) => {
-  const db = req.app.locals.db;
+  const db = req.app.locals.db, adm = req.app.locals.admin;
   if (!SECRET() || !safeEqual(req.get('x-bot-secret'), SECRET())) return res.status(403).json({ error: 'Forbidden' });
   try {
     const telegramId = String(req.body?.telegramId || '');
     if (!/^\d+$/.test(telegramId)) return res.status(400).json({ error: 'Thiếu telegramId' });
-    const snap = await db.collection('users').where('telegramChatId', '==', telegramId).limit(1).get();
-    if (snap.empty) return res.status(400).json({ error: 'Tài khoản chưa liên kết' });
-    const uid = snap.docs[0].id;
-    if (snap.docs[0].data().isBanned) return res.status(403).json({ error: 'Tài khoản đang bị khóa' });
+    const uid = await resolveBotUid(db, adm, telegramId, String(req.body?.username || ''));
+    const u = await db.collection('users').doc(uid).get();
+    if ((u.data() || {}).isBanned) return res.status(403).json({ error: 'Tài khoản đang bị khóa' });
 
-    // Đặt đơn từ bot dùng chung luồng với web
     req.botUid = uid;
     req.body = {
       serviceId: req.body.serviceId,
@@ -44,3 +62,4 @@ router.post('/bot/orders', express.json(), async (req, res, next) => {
 });
 
 module.exports = router;
+module.exports.resolveBotUid = resolveBotUid;
